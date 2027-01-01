@@ -142,6 +142,10 @@ const LOOKS_EVERY: Duration = Duration::from_secs(3);
 /// other's state has not caught up) before a copy of theirs is made after
 /// all.
 const CLAIM_GRACE: Duration = Duration::from_secs(6);
+/// A parked copy is reused only when the partner gets back into that same
+/// vehicle nearby; matching the model alone is not enough (two identical
+/// cars may be parked on the same street).
+const PARKED_REUSE_M: f32 = 12.0;
 
 /// What the on-foot stand-in should do this tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -324,6 +328,13 @@ enum Slot {
     Failed { since: Instant },
 }
 
+#[derive(Debug)]
+struct ParkedCar {
+    guid: Guid,
+    model: u64,
+    since: Instant,
+}
+
 impl Slot {
     fn describe(&self) -> String {
         match self {
@@ -382,6 +393,10 @@ pub struct Partner {
     /// arrived, how old it really is.
     one_way_s: f32,
     ped: Slot,
+    /// A vehicle copy left in the world when the partner gets out. Kept
+    /// separately from the active copy so a later, different car cannot
+    /// accidentally inherit its tracking state.
+    parked_car: Option<ParkedCar>,
     car: Slot,
     last_order: Option<(Instant, Order)>,
     last_seat_try: Option<Instant>,
@@ -456,6 +471,7 @@ impl Default for Partner {
             one_way_s: 0.0,
             ped: Slot::Empty,
             car: Slot::Empty,
+            parked_car: None,
             last_order: None,
             last_seat_try: None,
             hidden: false,
@@ -591,6 +607,16 @@ impl Partner {
             } else {
                 dlog!(Info, "partner", "deleting the car copy {guid}");
                 world::delete(m, guid, true);
+            }
+        }
+        if let Some(parked) = self.parked_car.take() {
+            if me.and_then(|p| world::vehicle_of(m, p)) == Some(parked.guid) {
+                dlog!(Info, "partner", "you are in their parked car copy {0}: it stays yours", parked.guid);
+                world::set_invincible(m, parked.guid, false);
+                world::freeze(m, parked.guid, false);
+            } else if world::exists(m, parked.guid) {
+                dlog!(Info, "partner", "deleting the retained car copy {0} on session end (parked for {:.0} s)", parked.guid, parked.since.elapsed().as_secs_f32());
+                world::delete(m, parked.guid, true);
             }
         }
         if self.held {
@@ -744,6 +770,9 @@ impl Partner {
                 out.push_str(&format!(" off by {:.2} m", world::flat_distance(at, v3(v.pos))));
             }
         }
+        if let Some(parked) = &self.parked_car {
+            out.push_str(&format!("; parked car {} ({:016x}, {:.0} s)", parked.guid, parked.model, parked.since.elapsed().as_secs_f32()));
+        }
         if let Some((when, order)) = &self.last_order {
             out.push_str(&format!("; last order {order:?} {:.1} s ago", when.elapsed().as_secs_f32()));
         }
@@ -776,6 +805,12 @@ impl Partner {
             self.counts.vanished += 1;
             self.car = Slot::Empty;
             self.looks = None;
+        }
+        if self.parked_car.as_ref().is_some_and(|car| !world::exists(m, car.guid)) {
+            if let Some(car) = self.parked_car.take() {
+                dlog!(Debug, "partner", "the parked car copy {} was removed by the game", car.guid);
+                self.counts.vanished += 1;
+            }
         }
     }
 
@@ -1247,6 +1282,25 @@ impl Partner {
             self.ride_car = None;
             dlog!(Info, "partner", "they are no longer in your car ({:.1} m apart at {speed:.0} m/s)", mine.map_or(-1.0, |(_, c)| world::flat_distance(c, at)));
         }
+        if matches!(self.car, Slot::Empty | Slot::Failed { .. }) {
+            if let Some(parked) = self.parked_car.take() {
+                let reusable = parked.model == v.model
+                    && world::exists(m, parked.guid)
+                    && world::coords(m, parked.guid).is_some_and(|p| world::flat_distance(p, at) <= PARKED_REUSE_M);
+                if reusable {
+                    world::set_invincible(m, parked.guid, true);
+                    self.car = Slot::Have { guid: parked.guid, model: parked.model };
+                    self.last_seat_try = None;
+                    self.looks = None;
+                    dlog!(Info, "partner", "they got back into their retained car {}: reusing the same copy", parked.guid);
+                } else {
+                    // Keep the parked vehicle in the world, but do not bind
+                    // a different car to its identity just because the
+                    // model hash happens to match.
+                    self.parked_car = Some(parked);
+                }
+            }
+        }
         match self.car {
             Slot::Have { model, guid } if model != v.model => {
                 dlog!(Info, "partner", "they changed vehicle ({model:016x} -> {:016x}): replacing the copy {guid}", v.model);
@@ -1460,15 +1514,21 @@ impl Partner {
             ped_out(m, ped, car);
             world::set_invincible(m, car, false);
         } else {
-            world::delete(m, ped_out(m, ped, car), true);
-            self.counts.deletes += 1;
+            // Do not delete the car just because its driver stepped out.
+            // It remains a normal world vehicle and can be reused if the
+            // partner gets back into this same car nearby.
+            ped_out(m, ped, car);
+            world::set_invincible(m, car, false);
+            world::set_exclusive_driver(m, car, Guid::NONE);
+            self.parked_car = Some(ParkedCar { guid: car, model: world::model_of(m, car).unwrap_or(0), since: Instant::now() });
+            dlog!(Info, "partner", "they left car copy {car}: retaining it in the world instead of deleting it");
         }
         self.car = Slot::Empty;
         self.looks = None;
         self.last_order = None;
     }
 
-    /// Off foot again: the stand-in out, the car copy gone.
+    /// Off foot again: the stand-in gets out and the car copy is retained.
     fn drop_car(&mut self, m: &Mod, me: Option<Guid>, ped: Guid) {
         self.ride_car = None;
         self.claimed = None;
@@ -1486,7 +1546,7 @@ impl Partner {
         }
         match self.car {
             Slot::Have { guid, .. } => {
-                dlog!(Info, "partner", "they are on foot: letting go of the car copy {guid}");
+                dlog!(Info, "partner", "they are on foot: parking the car copy {guid}");
                 self.let_go_of_car(m, me, ped, guid);
             }
             Slot::Asked { .. } | Slot::Failed { .. } => self.car = Slot::Empty,
