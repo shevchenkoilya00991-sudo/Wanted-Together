@@ -393,6 +393,11 @@ pub struct Partner {
     /// arrived, how old it really is.
     one_way_s: f32,
     ped: Slot,
+    /// All entities already at the next asynchronous spawn site. The
+    /// stand-in and car spawns are sequential, so one per pending request
+    /// is enough; excluding the whole snapshot avoids claiming a nearby
+    /// same-model vehicle/ped as the newly-created entity.
+    pending_before: Vec<Guid>,
     /// A vehicle copy left in the world when the partner gets out. Kept
     /// separately from the active copy so a later, different car cannot
     /// accidentally inherit its tracking state.
@@ -470,6 +475,7 @@ impl Default for Partner {
         Partner {
             one_way_s: 0.0,
             ped: Slot::Empty,
+            pending_before: Vec::new(),
             car: Slot::Empty,
             parked_car: None,
             last_order: None,
@@ -905,6 +911,7 @@ impl Partner {
                 let mine = same.filter(|_| copies_the_player(true, hook, self.no_clone)).and_then(|p| world::coords(m, p).map(|c| (p, c)));
                 let spot = mine.map_or(at, |(_, c)| c);
                 let before = world::closest_ped_of(m, spot, FIND_RADIUS, model, &not);
+                self.pending_before = world::listed_near(m, spot, FIND_RADIUS, false);
                 if let Some(b) = before {
                     dlog!(Info, "partner", "a ped of the same model ({b}) is already at the spot (the story's own Jason/Lucia?): it will not be taken for the stand-in");
                 }
@@ -948,6 +955,7 @@ impl Partner {
                     return false;
                 }
                 let mut not = not;
+                not.extend(self.pending_before.iter().copied());
                 not.extend(before);
                 if let Some(guid) = world::closest_ped_of(m, asked_at, FIND_RADIUS, asked, &not) {
                     world::make_obedient(m, guid);
@@ -1314,6 +1322,7 @@ impl Partner {
             Slot::Empty | Slot::Failed { .. } => {
                 if world::load_model(m, v.model) {
                     let before = world::closest_vehicle(m, at, FIND_RADIUS, v.model);
+                    self.pending_before = world::listed_near(m, at, FIND_RADIUS, true);
                     if let Some(b) = before {
                         dlog!(Info, "partner", "a vehicle of the same model ({b}) is already at their spot: it will not be taken for the copy");
                     }
@@ -1336,10 +1345,11 @@ impl Partner {
                 return;
             }
             Slot::Asked { model, at: asked_at, since, before, .. } => {
-                match world::closest_vehicle(m, asked_at, FIND_RADIUS, model).filter(|g| Some(*g) != before && Some(*g) != my_car) {
+                match world::closest_vehicle(m, asked_at, FIND_RADIUS, model).filter(|g| Some(*g) != before && Some(*g) != my_car && !self.pending_before.contains(g)) {
                     Some(guid) => {
                         world::set_invincible(m, guid, true);
                         self.car = Slot::Have { guid, model };
+                        self.pending_before.clear();
                         self.last_seat_try = None;
                         self.looks = None;
                         self.counts.car_spawns += 1;
@@ -1351,6 +1361,7 @@ impl Partner {
                         if since.elapsed() > FIND_FOR {
                             dlog!(Warn, "partner", "car copy {model:016x} did not turn up within {} s; trying again", FIND_FOR.as_secs());
                             self.counts.car_spawn_failures += 1;
+                            self.pending_before.clear();
                             self.car = Slot::Failed { since: Instant::now() };
                         }
                         return;
