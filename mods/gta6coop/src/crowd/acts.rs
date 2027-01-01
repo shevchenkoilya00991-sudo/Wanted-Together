@@ -689,12 +689,13 @@ mod tests {
 
     #[test]
     fn task_codes_take_the_first_that_holds() {
-        assert_eq!(task_code(false, false, false, false, false), t::NONE);
-        assert_eq!(task_code(true, true, true, true, true), t::COWER);
-        assert_eq!(task_code(false, true, false, false, true), t::FLEE);
-        assert_eq!(task_code(false, false, true, true, false), t::COVER);
-        assert_eq!(task_code(false, false, false, true, true), t::PHONE);
-        assert_eq!(task_code(false, false, false, false, true), t::SCENARIO);
+        assert_eq!(task_code(false, false, false, false, false, false), t::NONE);
+        assert_eq!(task_code(true, true, true, true, true, true), t::COWER);
+        assert_eq!(task_code(false, true, false, false, true, true), t::FLEE);
+        assert_eq!(task_code(false, false, true, true, true, false), t::COVER);
+        assert_eq!(task_code(false, false, false, true, true, true), t::HANDS_UP);
+        assert_eq!(task_code(false, false, false, false, true, true), t::PHONE);
+        assert_eq!(task_code(false, false, false, false, false, true), t::SCENARIO);
         assert_eq!(here(t::FLEE), t::NONE, "the following does the running");
         assert_eq!(here(t::PHONE), t::NONE);
         assert_eq!(here(t::SITTING), t::SCENARIO);
