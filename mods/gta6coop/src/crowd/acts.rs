@@ -399,7 +399,7 @@ pub(super) fn changes(applied: Option<Look>, want: Look) -> Changes {
 
 /// The coarse task of a ped, from what the host's game says of it, the
 /// first that holds in this order.
-pub(super) fn task_code(cower: bool, flee: bool, cover: bool, phone: bool, scenario: bool) -> u8 {
+pub(super) fn task_code(cower: bool, flee: bool, cover: bool, hands_up: bool, phone: bool, scenario: bool) -> u8 {
     use ent::task as t;
     if cower {
         t::COWER
@@ -407,6 +407,8 @@ pub(super) fn task_code(cower: bool, flee: bool, cover: bool, phone: bool, scena
         t::FLEE
     } else if cover {
         t::COVER
+    } else if hands_up {
+        t::HANDS_UP
     } else if phone {
         t::PHONE
     } else if scenario {
