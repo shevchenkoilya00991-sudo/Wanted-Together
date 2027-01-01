@@ -963,7 +963,7 @@ impl Objects {
                         self.mirrors.insert(p.id, Mirror { prop: p, heard: now, slot: Slot::Look(now), before: Vec::new(), placed: None, renewed: None, hidden: false });
                     }
                     None => {
-                        self.mirrors.insert(p.id, Mirror { prop: p, heard: now, slot: Slot::Look(now), placed: None, renewed: None, hidden: false });
+                        self.mirrors.insert(p.id, Mirror { prop: p, heard: now, slot: Slot::Look(now), before: Vec::new(), placed: None, renewed: None, hidden: false });
                     }
                 }
             }
