@@ -124,6 +124,9 @@ pub(super) struct Mirror {
     pub(super) ent: Ent,
     heard: Instant,
     slot: Slot,
+    /// Entities already present where this asynchronous spawn was asked
+    /// for. Kept per request: another spawn must not overwrite this list.
+    asked_beside: Vec<Guid>,
     /// The engine, siren and lock flags as last put on the copy.
     applied: Option<u16>,
     weapon: u32,
@@ -153,6 +156,7 @@ impl Mirror {
             ent,
             heard: now,
             slot: Slot::Empty,
+            asked_beside: Vec::new(),
             applied: None,
             weapon: 0,
             weapon_tries: 0,
@@ -670,7 +674,10 @@ impl Crowd {
             self.last_spawn = Some(now);
             let vehicle = kind == ent::VEHICLE;
             // Whoever stands there already is not the copy.
-            self.asked_beside = world::listed_near(m, at, FIND_RADIUS, vehicle);
+            let asked_beside = world::listed_near(m, at, FIND_RADIUS, vehicle);
+            if let Some(c) = self.copies.get_mut(&id) {
+                c.asked_beside = asked_beside;
+            }
             let got = if vehicle {
                 world::request_vehicle(m, model, at, heading)
             } else {
@@ -710,7 +717,7 @@ impl Crowd {
     ) {
         let mut known: Vec<Guid> = self.copies.values().filter_map(Mirror::have).collect();
         known.extend(self.reaper.protect.iter().copied());
-        known.extend(self.asked_beside.iter().copied());
+        known.extend(self.copies.get(&id).into_iter().flat_map(|c| c.asked_beside.iter().copied()));
         let found = if vehicle {
             world::closest_vehicle_of(m, at, FIND_RADIUS, model, &known)
         } else {
@@ -749,7 +756,7 @@ impl Crowd {
                     model,
                     at,
                     since: now,
-                    beside: self.asked_beside.clone(),
+                    beside: self.copies.get(&id).map_or_else(Vec::new, |c| c.asked_beside.clone()),
                 });
             }
             None => {}
@@ -782,6 +789,7 @@ impl Crowd {
             }
         }
         c.slot = Slot::Have(g);
+        c.asked_beside.clear();
         // A fresh copy: shut, whole and idle.
         c.look = None;
         c.task = ent::task::NONE;
@@ -1165,7 +1173,7 @@ impl Crowd {
                 model: c.ent.model,
                 at,
                 since: Instant::now(),
-                beside: self.asked_beside.clone(),
+                beside: c.asked_beside.clone(),
             }),
             _ => {}
         }
