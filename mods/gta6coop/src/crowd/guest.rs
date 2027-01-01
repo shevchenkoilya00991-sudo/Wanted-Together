@@ -113,6 +113,8 @@ enum Slot {
     Asked {
         at: Vector3,
         since: Instant,
+        model: u64,
+        vehicle: bool,
     },
     Have(Guid),
     /// Could not be made, or died here while the host's lives: tried again
@@ -581,7 +583,7 @@ impl Crowd {
     fn spawn_next(&mut self, m: &Mod, me_at: Vector3, now: Instant) {
         if let Some((&id, at, since, vehicle, model)) =
             self.copies.iter().find_map(|(id, c)| match c.slot {
-                Slot::Asked { at, since } => Some((id, at, since, c.vehicle(), c.ent.model)),
+                Slot::Asked { at, since, model, vehicle } => Some((id, at, since, vehicle, model)),
                 _ => None,
             })
         {
@@ -689,7 +691,7 @@ impl Crowd {
             match got {
                 Spawned::Queued => {
                     if let Some(c) = self.copies.get_mut(&id) {
-                        c.slot = Slot::Asked { at, since: now };
+                        c.slot = Slot::Asked { at, since: now, model, vehicle };
                     }
                 }
                 Spawned::Refused => {
