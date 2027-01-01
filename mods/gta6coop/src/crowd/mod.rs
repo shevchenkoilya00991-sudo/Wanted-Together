@@ -636,6 +636,8 @@ pub struct Crowd {
     thinned: bool,
     thinned_at: Option<Instant>,
     last_spawn: Option<Instant>,
+    /// Round-robin cursor through asynchronous crowd spawns being resolved.
+    asked_turn: usize,
     turn: usize,
     doomed: VecDeque<(Guid, bool)>,
     /// This game's own entities hidden near the host (whether a vehicle).
@@ -687,6 +689,7 @@ impl Default for Crowd {
             thinned: false,
             thinned_at: None,
             last_spawn: None,
+            asked_turn: 0,
             turn: 0,
             doomed: VecDeque::new(),
             hidden: HashMap::new(),
