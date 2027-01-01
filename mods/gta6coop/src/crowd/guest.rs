@@ -1206,7 +1206,7 @@ impl Crowd {
                         model: c.ent.model,
                         at,
                         since: now,
-                        beside: self.asked_beside.clone(),
+                        beside: c.asked_beside.clone(),
                     }),
                     _ => {}
                 }
