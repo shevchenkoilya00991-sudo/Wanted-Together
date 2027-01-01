@@ -1345,7 +1345,10 @@ impl Partner {
                 return;
             }
             Slot::Asked { model, at: asked_at, since, before, .. } => {
-                match world::closest_vehicle(m, asked_at, FIND_RADIUS, model).filter(|g| Some(*g) != before && Some(*g) != my_car && !self.pending_before.contains(g)) {
+                let mut not = self.pending_before.clone();
+                not.extend(before);
+                not.extend(my_car);
+                match world::closest_vehicle_of(m, asked_at, FIND_RADIUS, model, &not) {
                     Some(guid) => {
                         world::set_invincible(m, guid, true);
                         self.car = Slot::Have { guid, model };
