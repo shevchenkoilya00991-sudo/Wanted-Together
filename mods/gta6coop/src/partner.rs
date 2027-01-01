@@ -823,6 +823,7 @@ impl Partner {
     /// Everything that belongs to one stand-in ped, forgotten.
     fn forget_ped(&mut self) {
         self.ped = Slot::Empty;
+        self.pending_before.clear();
         self.last_order = None;
         self.hidden = false;
         self.weapon_shown = 0;
@@ -952,6 +953,7 @@ impl Partner {
                 if asked != model {
                     dlog!(Info, "partner", "their model changed while spawning ({asked:016x} -> {model:016x}): asking again");
                     self.ped = Slot::Empty;
+                    self.pending_before.clear();
                     return false;
                 }
                 let mut not = not;
@@ -982,6 +984,7 @@ impl Partner {
                     dlog!(Warn, "partner", "stand-in {asked:016x} did not turn up within {} s at {}; trying again", FIND_FOR.as_secs(), debug::v(asked_at));
                     m.log(&format!("partner: stand-in {asked:016x} did not turn up; trying again"));
                     self.counts.ped_spawn_failures += 1;
+                    self.pending_before.clear();
                     if clone {
                         dlog!(Warn, "partner", "the copy of you did not turn up: plain spawns from now on");
                         self.no_clone = true;
@@ -1331,6 +1334,7 @@ impl Partner {
                         Spawned::Refused => {
                             dlog!(Warn, "partner", "the game refused a copy of {:016x} (CREATE_VEHICLE)", v.model);
                             self.counts.car_spawn_failures += 1;
+                            self.pending_before.clear();
                             Slot::Failed { since: Instant::now() }
                         }
                         Spawned::Queued => {
