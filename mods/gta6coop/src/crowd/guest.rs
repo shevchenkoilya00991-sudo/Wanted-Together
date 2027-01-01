@@ -44,6 +44,9 @@ const SPAWN_RANGE_FAST: f32 = 140.0;
 const HIDE_MAX: usize = 256;
 /// How many of the nearest waiting copies have their model asked for.
 const LOAD_AHEAD: usize = 4;
+/// Asynchronous creates may overlap: resolve one pending request per frame
+/// and keep issuing at the existing spawn cadence, up to this many in flight.
+const MAX_PENDING_SPAWNS: usize = 3;
 /// How long a queued (larp) spawn is looked for, and how long a failed copy
 /// waits before it is tried again.
 const FIND_FOR: Duration = Duration::from_secs(3);
@@ -581,13 +584,26 @@ impl Crowd {
 
     /// Makes the nearest waiting copy, or looks for the one queued.
     fn spawn_next(&mut self, m: &Mod, me_at: Vector3, now: Instant) {
-        if let Some((&id, at, since, vehicle, model)) =
-            self.copies.iter().find_map(|(id, c)| match c.slot {
-                Slot::Asked { at, since, model, vehicle } => Some((id, at, since, vehicle, model)),
+        // Resolve pending creates in round-robin order. A slow native
+        // response must not stall the whole queue: the next vehicle/ped can
+        // be requested at the same cadence while earlier creates are found.
+        let mut pending: Vec<(u16, Vector3, Instant, bool, u64)> = self
+            .copies
+            .iter()
+            .filter_map(|(id, c)| match c.slot {
+                Slot::Asked { at, since, model, vehicle } => Some((*id, at, since, vehicle, model)),
                 _ => None,
             })
-        {
+            .collect();
+        pending.sort_by_key(|(id, ..)| *id);
+        if !pending.is_empty() {
+            let index = self.asked_turn % pending.len();
+            self.asked_turn = self.asked_turn.wrapping_add(1);
+            let (id, at, since, vehicle, model) = pending[index];
             self.find_asked(m, id, at, since, vehicle, model, now);
+        }
+        let pending_count = self.copies.values().filter(|c| matches!(c.slot, Slot::Asked { .. })).count();
+        if pending_count >= MAX_PENDING_SPAWNS {
             return;
         }
         let fast = self.speed > FAST_MPS;
