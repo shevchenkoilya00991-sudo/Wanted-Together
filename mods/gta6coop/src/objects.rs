@@ -433,6 +433,8 @@ struct Mirror {
     prop: Prop,
     heard: Instant,
     slot: Slot,
+    /// Objects already at the requested spawn site before CREATE_OBJECT.
+    before: Vec<Guid>,
     /// Where it was last put, and its rotation.
     placed: Option<([f32; 3], [f32; 3])>,
     /// When it was last found again after its id lapsed.
@@ -442,9 +444,9 @@ struct Mirror {
 
 /// The guest's object for `c` under the id it has now, where it was put or
 /// where the host has (or first had) it.
-fn again(m: &Mod, c: &Mirror) -> Option<Guid> {
+fn again(m: &Mod, c: &Mirror, not: &[Guid]) -> Option<Guid> {
     let places = [c.placed.map(|p| p.0), Some(c.prop.pos), c.prop.from];
-    places.into_iter().flatten().map(|at| world::closest_object(m, v3(at), MATCH_RADIUS, c.prop.model)).find(|g| g.is_some())
+    places.into_iter().flatten().find_map(|at| world::closest_object_of(m, v3(at), MATCH_RADIUS, c.prop.model, not))
 }
 
 /// Whether a placed object needs moving to the host's place.
@@ -958,10 +960,10 @@ impl Objects {
                     }
                     Some(_) => {
                         self.release(m, p.id, "now of another model");
-                        self.mirrors.insert(p.id, Mirror { prop: p, heard: now, slot: Slot::Look(now), placed: None, renewed: None, hidden: false });
+                        self.mirrors.insert(p.id, Mirror { prop: p, heard: now, slot: Slot::Look(now), before: Vec::new(), placed: None, renewed: None, hidden: false });
                     }
                     None => {
-                        self.mirrors.insert(p.id, Mirror { prop: p, heard: now, slot: Slot::Look(now), placed: None, renewed: None, hidden: false });
+                        self.mirrors.insert(p.id, Mirror { prop: p, heard: now, slot: Slot::Look(now), before: Vec::new(), placed: None, renewed: None, hidden: false });
                     }
                 }
             }
@@ -993,7 +995,10 @@ impl Objects {
                         if c.renewed.is_some_and(|t| now.saturating_duration_since(t) < RENEW_EVERY) {
                             continue;
                         }
-                        let again = again(m, c);
+                        let used: Vec<Guid> = self.mirrors.iter().filter(|(other, _)| **other != id).filter_map(|(_, c)| {
+                            if let Slot::Own(g) | Slot::Copy(g) = c.slot { Some(g) } else { None }
+                        }).collect();
+                        let again = again(m, c, &used);
                         if let (Some(new), Some(c)) = (again, self.mirrors.get_mut(&id)) {
                             c.slot = if matches!(c.slot, Slot::Own(_)) { Slot::Own(new) } else { Slot::Copy(new) };
                             c.renewed = Some(now);
@@ -1087,6 +1092,9 @@ impl Objects {
             return;
         }
         let at = v3(p.pos);
+        if let Some(c) = self.mirrors.get_mut(&id) {
+            c.before = world::listed_objects_near(m, at, MATCH_RADIUS);
+        }
         let args = Args::new().u64(p.model).vector(at).bool(false).bool(false).bool(true).bool(false).int(0).u64(0).int(0).u64(ID_BOX);
         let r = nat!(m, CREATE_OBJECT, &args);
         self.firsts.log(CREATE, "CREATE_OBJECT", || format!("{:x?}", r.map(|r| r.0)));
@@ -1101,20 +1109,25 @@ impl Objects {
 
     fn find_asked(&mut self, m: &Mod, id: u16, at: Vector3, since: Instant, now: Instant) {
         let Some(model) = self.mirrors.get(&id).map(|c| c.prop.model) else { return };
-        let used: Vec<Guid> = self.mirrors.values().filter_map(|c| if let Slot::Own(g) | Slot::Copy(g) = c.slot { Some(g) } else { None }).collect();
-        let g = Some(world::closest_object(m, at, MATCH_RADIUS, model)).filter(|g| g.is_some() && !used.contains(g));
+        let mut not: Vec<Guid> = self.mirrors.values().filter_map(|c| if let Slot::Own(g) | Slot::Copy(g) = c.slot { Some(g) } else { None }).collect();
+        if let Some(c) = self.mirrors.get(&id) {
+            not.extend(c.before.iter().copied());
+        }
+        let g = world::closest_object_of(m, at, MATCH_RADIUS, model, &not);
         let Some(c) = self.mirrors.get_mut(&id) else { return };
         match g {
             Some(g) => {
                 self.counts.spawned += 1;
                 world::freeze(m, g, true);
                 c.slot = Slot::Copy(g);
+                c.before.clear();
                 dlog!(Debug, "objects", "copy of the host's {id} ({model:016x}) made: {g}");
             }
             None if now.saturating_duration_since(since) > FIND_FOR => {
                 self.counts.not_found += 1;
                 dlog!(Debug, "objects", "the copy of {id} ({model:016x}) did not turn up within {} s", FIND_FOR.as_secs());
                 c.slot = Slot::Look(now + LOOK_AGAIN);
+                c.before.clear();
             }
             None => {}
         }

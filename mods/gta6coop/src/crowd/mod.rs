@@ -105,6 +105,7 @@ const NATIVES: &[(&str, u64)] = &[
     ("IS_PED_SHOOTING", n::IS_PED_SHOOTING),
     ("IS_PED_FLEEING", n::IS_PED_FLEEING),
     ("_IS_PED_COWERING", n::_IS_PED_COWERING),
+    ("_IS_PED_INTIMIDATED", n::_IS_PED_INTIMIDATED),
     ("IS_PED_GOING_INTO_COVER", n::IS_PED_GOING_INTO_COVER),
     ("IS_PED_RUNNING_MOBILE_PHONE_TASK", n::IS_PED_RUNNING_MOBILE_PHONE_TASK),
     ("IS_PED_USING_ANY_SCENARIO", n::IS_PED_USING_ANY_SCENARIO),
@@ -551,6 +552,7 @@ struct Trials {
     flee: acts::Trial,
     cower: acts::Trial,
     cover: acts::Trial,
+    hands_up: acts::Trial,
     phone: acts::Trial,
     scenario: acts::Trial,
     window: acts::Trial,
@@ -568,6 +570,7 @@ impl Default for Trials {
             flee: Trial::new("IS_PED_FLEEING"),
             cower: Trial::new("_IS_PED_COWERING"),
             cover: Trial::new("IS_PED_GOING_INTO_COVER"),
+            hands_up: Trial::new("_IS_PED_INTIMIDATED"),
             phone: Trial::new("IS_PED_RUNNING_MOBILE_PHONE_TASK"),
             scenario: Trial::new("IS_PED_USING_ANY_SCENARIO"),
             window: Trial::new("IS_VEHICLE_WINDOW_INTACT"),
@@ -636,8 +639,8 @@ pub struct Crowd {
     thinned: bool,
     thinned_at: Option<Instant>,
     last_spawn: Option<Instant>,
-    /// Who stood where the copy asked for last was to come.
-    asked_beside: Vec<Guid>,
+    /// Round-robin cursor through asynchronous crowd spawns being resolved.
+    asked_turn: usize,
     turn: usize,
     doomed: VecDeque<(Guid, bool)>,
     /// This game's own entities hidden near the host (whether a vehicle).
@@ -689,7 +692,7 @@ impl Default for Crowd {
             thinned: false,
             thinned_at: None,
             last_spawn: None,
-            asked_beside: Vec::new(),
+            asked_turn: 0,
             turn: 0,
             doomed: VecDeque::new(),
             hidden: HashMap::new(),

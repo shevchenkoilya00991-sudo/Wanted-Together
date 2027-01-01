@@ -726,8 +726,8 @@ impl Crowd {
     }
 
     /// What `ped` is busy with, the first that holds: in a fight only cover
-    /// is asked; else cowering, fleeing, the phone, a scenario (one to four
-    /// natives). Hands up and sitting have no reader found in this build.
+    /// is asked; else cowering, fleeing, intimidation (the hands-up reader),
+    /// the phone or a scenario. Sitting still has no reader found.
     fn task_of(&mut self, m: &Mod, ped: Guid, fighting: bool) -> u8 {
         let one = Args::new().guid(ped);
         let with_0 = Args::new().guid(ped).int(0);
@@ -735,17 +735,20 @@ impl Crowd {
         let yes = |r: Option<bool>| r == Some(true);
         if fighting {
             let cover = yes(acts::ask(m, &mut t.cover, n::IS_PED_GOING_INTO_COVER, &one, true));
-            return acts::task_code(false, false, cover, false, false);
+            return acts::task_code(false, false, cover, false, false, false);
         }
         if yes(acts::ask(m, &mut t.cower, n::_IS_PED_COWERING, &one, true)) {
-            return acts::task_code(true, false, false, false, false);
+            return acts::task_code(true, false, false, false, false, false);
         }
         if yes(acts::ask(m, &mut t.flee, n::IS_PED_FLEEING, &one, true)) {
-            return acts::task_code(false, true, false, false, false);
+            return acts::task_code(false, true, false, false, false, false);
         }
-        let phone = yes(acts::ask(m, &mut t.phone, n::IS_PED_RUNNING_MOBILE_PHONE_TASK, &with_0, true));
-        let scenario = !phone && yes(acts::ask(m, &mut t.scenario, n::IS_PED_USING_ANY_SCENARIO, &with_0, true));
-        acts::task_code(false, false, false, phone, scenario)
+        // _IS_PED_INTIMIDATED is the available reader closest to the hands-up task.
+        // If this build does not answer, acts::ask logs and safely falls through.
+        let hands_up = yes(acts::ask(m, &mut t.hands_up, n::_IS_PED_INTIMIDATED, &one, true));
+        let phone = !hands_up && yes(acts::ask(m, &mut t.phone, n::IS_PED_RUNNING_MOBILE_PHONE_TASK, &with_0, true));
+        let scenario = !hands_up && !phone && yes(acts::ask(m, &mut t.scenario, n::IS_PED_USING_ANY_SCENARIO, &with_0, true));
+        acts::task_code(false, false, false, hands_up, phone, scenario)
     }
 
     /// `look`: what its look turn reads this round, `None` when it waits

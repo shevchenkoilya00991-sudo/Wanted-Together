@@ -44,6 +44,9 @@ const SPAWN_RANGE_FAST: f32 = 140.0;
 const HIDE_MAX: usize = 256;
 /// How many of the nearest waiting copies have their model asked for.
 const LOAD_AHEAD: usize = 4;
+/// Asynchronous creates may overlap: resolve one pending request per frame
+/// and keep issuing at the existing spawn cadence, up to this many in flight.
+const MAX_PENDING_SPAWNS: usize = 3;
 /// How long a queued (larp) spawn is looked for, and how long a failed copy
 /// waits before it is tried again.
 const FIND_FOR: Duration = Duration::from_secs(3);
@@ -113,6 +116,8 @@ enum Slot {
     Asked {
         at: Vector3,
         since: Instant,
+        model: u64,
+        vehicle: bool,
     },
     Have(Guid),
     /// Could not be made, or died here while the host's lives: tried again
@@ -124,6 +129,9 @@ pub(super) struct Mirror {
     pub(super) ent: Ent,
     heard: Instant,
     slot: Slot,
+    /// Entities already present where this asynchronous spawn was asked
+    /// for. Kept per request: another spawn must not overwrite this list.
+    asked_beside: Vec<Guid>,
     /// The engine, siren and lock flags as last put on the copy.
     applied: Option<u16>,
     weapon: u32,
@@ -153,6 +161,7 @@ impl Mirror {
             ent,
             heard: now,
             slot: Slot::Empty,
+            asked_beside: Vec::new(),
             applied: None,
             weapon: 0,
             weapon_tries: 0,
@@ -575,13 +584,26 @@ impl Crowd {
 
     /// Makes the nearest waiting copy, or looks for the one queued.
     fn spawn_next(&mut self, m: &Mod, me_at: Vector3, now: Instant) {
-        if let Some((&id, at, since, vehicle, model)) =
-            self.copies.iter().find_map(|(id, c)| match c.slot {
-                Slot::Asked { at, since } => Some((id, at, since, c.vehicle(), c.ent.model)),
+        // Resolve pending creates in round-robin order. A slow native
+        // response must not stall the whole queue: the next vehicle/ped can
+        // be requested at the same cadence while earlier creates are found.
+        let mut pending: Vec<(u16, Vector3, Instant, bool, u64)> = self
+            .copies
+            .iter()
+            .filter_map(|(id, c)| match c.slot {
+                Slot::Asked { at, since, model, vehicle } => Some((*id, at, since, vehicle, model)),
                 _ => None,
             })
-        {
+            .collect();
+        pending.sort_by_key(|(id, ..)| *id);
+        if !pending.is_empty() {
+            let index = self.asked_turn % pending.len();
+            self.asked_turn = self.asked_turn.wrapping_add(1);
+            let (id, at, since, vehicle, model) = pending[index];
             self.find_asked(m, id, at, since, vehicle, model, now);
+        }
+        let pending_count = self.copies.values().filter(|c| matches!(c.slot, Slot::Asked { .. })).count();
+        if pending_count >= MAX_PENDING_SPAWNS {
             return;
         }
         let fast = self.speed > FAST_MPS;
@@ -670,7 +692,10 @@ impl Crowd {
             self.last_spawn = Some(now);
             let vehicle = kind == ent::VEHICLE;
             // Whoever stands there already is not the copy.
-            self.asked_beside = world::listed_near(m, at, FIND_RADIUS, vehicle);
+            let asked_beside = world::listed_near(m, at, FIND_RADIUS, vehicle);
+            if let Some(c) = self.copies.get_mut(&id) {
+                c.asked_beside = asked_beside;
+            }
             let got = if vehicle {
                 world::request_vehicle(m, model, at, heading)
             } else {
@@ -682,7 +707,7 @@ impl Crowd {
             match got {
                 Spawned::Queued => {
                     if let Some(c) = self.copies.get_mut(&id) {
-                        c.slot = Slot::Asked { at, since: now };
+                        c.slot = Slot::Asked { at, since: now, model, vehicle };
                     }
                 }
                 Spawned::Refused => {
@@ -710,7 +735,7 @@ impl Crowd {
     ) {
         let mut known: Vec<Guid> = self.copies.values().filter_map(Mirror::have).collect();
         known.extend(self.reaper.protect.iter().copied());
-        known.extend(self.asked_beside.iter().copied());
+        known.extend(self.copies.get(&id).into_iter().flat_map(|c| c.asked_beside.iter().copied()));
         let found = if vehicle {
             world::closest_vehicle_of(m, at, FIND_RADIUS, model, &known)
         } else {
@@ -749,7 +774,7 @@ impl Crowd {
                     model,
                     at,
                     since: now,
-                    beside: self.asked_beside.clone(),
+                    beside: self.copies.get(&id).map_or_else(Vec::new, |c| c.asked_beside.clone()),
                 });
             }
             None => {}
@@ -782,6 +807,7 @@ impl Crowd {
             }
         }
         c.slot = Slot::Have(g);
+        c.asked_beside.clear();
         // A fresh copy: shut, whole and idle.
         c.look = None;
         c.task = ent::task::NONE;
@@ -1165,7 +1191,7 @@ impl Crowd {
                 model: c.ent.model,
                 at,
                 since: Instant::now(),
-                beside: self.asked_beside.clone(),
+                beside: c.asked_beside.clone(),
             }),
             _ => {}
         }
@@ -1198,7 +1224,7 @@ impl Crowd {
                         model: c.ent.model,
                         at,
                         since: now,
-                        beside: self.asked_beside.clone(),
+                        beside: c.asked_beside.clone(),
                     }),
                     _ => {}
                 }

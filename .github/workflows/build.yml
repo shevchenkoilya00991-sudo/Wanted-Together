@@ -13,9 +13,12 @@ name: build
 
 on:
   push:
-    branches: [main]
+    # Keep the dedicated VODKA branch buildable on every change. The
+    # release step below still publishes only from main or an explicit tag.
+    branches: [main, vodka-coop-overhaul]
     tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 # One run per branch or tag at a time, so two pushes can't both release.
 concurrency:

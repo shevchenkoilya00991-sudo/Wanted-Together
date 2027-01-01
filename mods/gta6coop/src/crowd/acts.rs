@@ -399,7 +399,7 @@ pub(super) fn changes(applied: Option<Look>, want: Look) -> Changes {
 
 /// The coarse task of a ped, from what the host's game says of it, the
 /// first that holds in this order.
-pub(super) fn task_code(cower: bool, flee: bool, cover: bool, phone: bool, scenario: bool) -> u8 {
+pub(super) fn task_code(cower: bool, flee: bool, cover: bool, hands_up: bool, phone: bool, scenario: bool) -> u8 {
     use ent::task as t;
     if cower {
         t::COWER
@@ -407,6 +407,8 @@ pub(super) fn task_code(cower: bool, flee: bool, cover: bool, phone: bool, scena
         t::FLEE
     } else if cover {
         t::COVER
+    } else if hands_up {
+        t::HANDS_UP
     } else if phone {
         t::PHONE
     } else if scenario {
@@ -687,12 +689,13 @@ mod tests {
 
     #[test]
     fn task_codes_take_the_first_that_holds() {
-        assert_eq!(task_code(false, false, false, false, false), t::NONE);
-        assert_eq!(task_code(true, true, true, true, true), t::COWER);
-        assert_eq!(task_code(false, true, false, false, true), t::FLEE);
-        assert_eq!(task_code(false, false, true, true, false), t::COVER);
-        assert_eq!(task_code(false, false, false, true, true), t::PHONE);
-        assert_eq!(task_code(false, false, false, false, true), t::SCENARIO);
+        assert_eq!(task_code(false, false, false, false, false, false), t::NONE);
+        assert_eq!(task_code(true, true, true, true, true, true), t::COWER);
+        assert_eq!(task_code(false, true, false, false, true, true), t::FLEE);
+        assert_eq!(task_code(false, false, true, true, true, false), t::COVER);
+        assert_eq!(task_code(false, false, false, true, true, true), t::HANDS_UP);
+        assert_eq!(task_code(false, false, false, false, true, true), t::PHONE);
+        assert_eq!(task_code(false, false, false, false, false, true), t::SCENARIO);
         assert_eq!(here(t::FLEE), t::NONE, "the following does the running");
         assert_eq!(here(t::PHONE), t::NONE);
         assert_eq!(here(t::SITTING), t::SCENARIO);
