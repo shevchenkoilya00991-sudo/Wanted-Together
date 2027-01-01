@@ -1533,9 +1533,13 @@ impl Partner {
             world::set_invincible(m, car, false);
         } else {
             // Do not delete the car just because its driver stepped out.
-            // It remains a normal world vehicle and can be reused if the
-            // partner gets back into this same car nearby.
-            ped_out(m, ped, car);
+            // Use the game's exit task and give it a moment to finish before
+            // issuing on-foot orders; teleporting the ped out while keeping
+            // the vehicle alive can leave the ped attached to the parked car.
+            if world::vehicle_of(m, ped) == Some(car) {
+                world::leave_vehicle(m, ped, car);
+                self.airborne_until = Some(Instant::now() + AIRBORNE);
+            }
             world::set_invincible(m, car, false);
             world::set_exclusive_driver(m, car, Guid::NONE);
             self.parked_car = Some(ParkedCar { guid: car, model: world::model_of(m, car).unwrap_or(0), since: Instant::now() });
