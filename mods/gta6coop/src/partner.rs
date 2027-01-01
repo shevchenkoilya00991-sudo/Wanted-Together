@@ -1323,7 +1323,7 @@ impl Partner {
         match self.car {
             Slot::Have { model, guid } if model != v.model => {
                 dlog!(Info, "partner", "they changed vehicle ({model:016x} -> {:016x}): replacing the copy {guid}", v.model);
-                self.let_go_of_car(m, me, ped, guid);
+                self.let_go_of_car(m, me, ped, guid, model);
             }
             Slot::Failed { since } if since.elapsed() < RETRY_AFTER => return,
             _ => {}
@@ -1534,7 +1534,7 @@ impl Partner {
 
     /// The copy of their car is no longer theirs: deleted, unless this
     /// player sits in it (then it stays, theirs to drive on).
-    fn let_go_of_car(&mut self, m: &Mod, me: Option<Guid>, ped: Guid, car: Guid) {
+    fn let_go_of_car(&mut self, m: &Mod, me: Option<Guid>, ped: Guid, car: Guid, model: u64) {
         if me.and_then(|p| world::vehicle_of(m, p)) == Some(car) {
             dlog!(Info, "partner", "you are still in the copy of their car {car}: it stays here for you");
             ped_out(m, ped, car);
@@ -1550,7 +1550,7 @@ impl Partner {
             }
             world::set_invincible(m, car, false);
             world::set_exclusive_driver(m, car, Guid::NONE);
-            self.parked_cars.push(ParkedCar { guid: car, model: world::model_of(m, car).unwrap_or(0), since: Instant::now() });
+            self.parked_cars.push(ParkedCar { guid: car, model, since: Instant::now() });
             dlog!(Info, "partner", "they left car copy {car}: retaining it in the world instead of deleting it");
         }
         self.car = Slot::Empty;
@@ -1575,9 +1575,9 @@ impl Partner {
             }
         }
         match self.car {
-            Slot::Have { guid, .. } => {
+            Slot::Have { guid, model } => {
                 dlog!(Info, "partner", "they are on foot: parking the car copy {guid}");
-                self.let_go_of_car(m, me, ped, guid);
+                self.let_go_of_car(m, me, ped, guid, model);
             }
             Slot::Asked { .. } | Slot::Failed { .. } => self.car = Slot::Empty,
             Slot::Empty => {}
