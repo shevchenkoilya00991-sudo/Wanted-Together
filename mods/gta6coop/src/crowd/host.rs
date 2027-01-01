@@ -726,8 +726,8 @@ impl Crowd {
     }
 
     /// What `ped` is busy with, the first that holds: in a fight only cover
-    /// is asked; else cowering, fleeing, the phone, a scenario (one to four
-    /// natives). Hands up and sitting have no reader found in this build.
+    /// is asked; else cowering, fleeing, intimidation (the hands-up reader),
+    /// the phone or a scenario. Sitting still has no reader found.
     fn task_of(&mut self, m: &Mod, ped: Guid, fighting: bool) -> u8 {
         let one = Args::new().guid(ped);
         let with_0 = Args::new().guid(ped).int(0);
