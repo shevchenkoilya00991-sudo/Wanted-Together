@@ -293,7 +293,18 @@ pub fn closest_ped_of(m: &Mod, at: Vector3, radius: f32, model: u64, not: &[Guid
 /// Not `GET_CLOSEST_OBJECT_OF_TYPE`, kin to the call [`closest_vehicle`]
 /// avoids: it found nothing for a door that stood there.
 pub fn closest_object(m: &Mod, at: Vector3, radius: f32, model: u64) -> Guid {
-    nearest_listed(m, at, radius, model, LIST_OBJECTS, &[]).unwrap_or(Guid::NONE)
+    closest_object_of(m, at, radius, model, &[]).unwrap_or(Guid::NONE)
+}
+
+/// The nearest object of `model`, excluding entities already owned or
+/// present before an asynchronous CREATE_OBJECT request.
+pub fn closest_object_of(m: &Mod, at: Vector3, radius: f32, model: u64, not: &[Guid]) -> Option<Guid> {
+    nearest_listed(m, at, radius, model, LIST_OBJECTS, not)
+}
+
+/// Objects within `radius` of `at`, in no order.
+pub fn listed_objects_near(m: &Mod, at: Vector3, radius: f32) -> Vec<Guid> {
+    listed(m, at, radius, LIST_OBJECTS)
 }
 
 /// The people (or the vehicles) within `radius` of `at`, in no order: the
