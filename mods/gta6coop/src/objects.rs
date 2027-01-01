@@ -444,9 +444,9 @@ struct Mirror {
 
 /// The guest's object for `c` under the id it has now, where it was put or
 /// where the host has (or first had) it.
-fn again(m: &Mod, c: &Mirror) -> Option<Guid> {
+fn again(m: &Mod, c: &Mirror, not: &[Guid]) -> Option<Guid> {
     let places = [c.placed.map(|p| p.0), Some(c.prop.pos), c.prop.from];
-    places.into_iter().flatten().map(|at| world::closest_object(m, v3(at), MATCH_RADIUS, c.prop.model)).find(|g| g.is_some())
+    places.into_iter().flatten().find_map(|at| world::closest_object_of(m, v3(at), MATCH_RADIUS, c.prop.model, not))
 }
 
 /// Whether a placed object needs moving to the host's place.
@@ -995,7 +995,10 @@ impl Objects {
                         if c.renewed.is_some_and(|t| now.saturating_duration_since(t) < RENEW_EVERY) {
                             continue;
                         }
-                        let again = again(m, c);
+                        let used: Vec<Guid> = self.mirrors.iter().filter(|(other, _)| **other != id).filter_map(|(_, c)| {
+                            if let Slot::Own(g) | Slot::Copy(g) = c.slot { Some(g) } else { None }
+                        }).collect();
+                        let again = again(m, c, &used);
                         if let (Some(new), Some(c)) = (again, self.mirrors.get_mut(&id)) {
                             c.slot = if matches!(c.slot, Slot::Own(_)) { Slot::Own(new) } else { Slot::Copy(new) };
                             c.renewed = Some(now);
