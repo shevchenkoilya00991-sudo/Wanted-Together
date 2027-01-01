@@ -401,7 +401,7 @@ pub struct Partner {
     /// A vehicle copy left in the world when the partner gets out. Kept
     /// separately from the active copy so a later, different car cannot
     /// accidentally inherit its tracking state.
-    parked_car: Option<ParkedCar>,
+    parked_cars: Vec<ParkedCar>,
     car: Slot,
     last_order: Option<(Instant, Order)>,
     last_seat_try: Option<Instant>,
@@ -477,7 +477,7 @@ impl Default for Partner {
             ped: Slot::Empty,
             pending_before: Vec::new(),
             car: Slot::Empty,
-            parked_car: None,
+            parked_cars: Vec::new(),
             last_order: None,
             last_seat_try: None,
             hidden: false,
@@ -615,7 +615,7 @@ impl Partner {
                 world::delete(m, guid, true);
             }
         }
-        if let Some(parked) = self.parked_car.take() {
+        for parked in self.parked_cars.drain(..) {
             if me.and_then(|p| world::vehicle_of(m, p)) == Some(parked.guid) {
                 dlog!(Info, "partner", "you are in their parked car copy {0}: it stays yours", parked.guid);
                 world::set_invincible(m, parked.guid, false);
@@ -776,7 +776,7 @@ impl Partner {
                 out.push_str(&format!(" off by {:.2} m", world::flat_distance(at, v3(v.pos))));
             }
         }
-        if let Some(parked) = &self.parked_car {
+        for parked in &self.parked_cars {
             out.push_str(&format!("; parked car {} ({:016x}, {:.0} s)", parked.guid, parked.model, parked.since.elapsed().as_secs_f32()));
         }
         if let Some((when, order)) = &self.last_order {
@@ -812,11 +812,15 @@ impl Partner {
             self.car = Slot::Empty;
             self.looks = None;
         }
-        if self.parked_car.as_ref().is_some_and(|car| !world::exists(m, car.guid)) {
-            if let Some(car) = self.parked_car.take() {
-                dlog!(Debug, "partner", "the parked car copy {} was removed by the game", car.guid);
-                self.counts.vanished += 1;
-            }
+        let mut vanished_parked = 0;
+        self.parked_cars.retain(|car| {
+            let exists = world::exists(m, car.guid);
+            if !exists { vanished_parked += 1; }
+            exists
+        });
+        if vanished_parked > 0 {
+            self.counts.vanished += vanished_parked;
+            dlog!(Debug, "partner", "{vanished_parked} parked car copy/copies were removed by the game");
         }
     }
 
@@ -1294,22 +1298,26 @@ impl Partner {
             dlog!(Info, "partner", "they are no longer in your car ({:.1} m apart at {speed:.0} m/s)", mine.map_or(-1.0, |(_, c)| world::flat_distance(c, at)));
         }
         if matches!(self.car, Slot::Empty | Slot::Failed { .. }) {
-            if let Some(parked) = self.parked_car.take() {
-                let reusable = parked.model == v.model
-                    && world::exists(m, parked.guid)
-                    && world::coords(m, parked.guid).is_some_and(|p| world::flat_distance(p, at) <= PARKED_REUSE_M);
-                if reusable {
-                    world::set_invincible(m, parked.guid, true);
-                    self.car = Slot::Have { guid: parked.guid, model: parked.model };
-                    self.last_seat_try = None;
-                    self.looks = None;
-                    dlog!(Info, "partner", "they got back into their retained car {}: reusing the same copy", parked.guid);
-                } else {
-                    // Keep the parked vehicle in the world, but do not bind
-                    // a different car to its identity just because the
-                    // model hash happens to match.
-                    self.parked_car = Some(parked);
-                }
+            // A partner may change cars several times without returning to
+            // an earlier one. Keep every parked copy tracked until it is
+            // reused, removed by the game, or the session ends.
+            let reusable = self.parked_cars.iter().enumerate()
+                .filter_map(|(i, parked)| {
+                    if parked.model != v.model || !world::exists(m, parked.guid) {
+                        return None;
+                    }
+                    world::coords(m, parked.guid)
+                        .map(|p| (i, world::flat_distance(p, at)))
+                })
+                .filter(|(_, distance)| *distance <= PARKED_REUSE_M)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| self.parked_cars.remove(i));
+            if let Some(parked) = reusable {
+                world::set_invincible(m, parked.guid, true);
+                self.car = Slot::Have { guid: parked.guid, model: parked.model };
+                self.last_seat_try = None;
+                self.looks = None;
+                dlog!(Info, "partner", "they got back into their retained car {}: reusing the same copy", parked.guid);
             }
         }
         match self.car {
@@ -1542,7 +1550,7 @@ impl Partner {
             }
             world::set_invincible(m, car, false);
             world::set_exclusive_driver(m, car, Guid::NONE);
-            self.parked_car = Some(ParkedCar { guid: car, model: world::model_of(m, car).unwrap_or(0), since: Instant::now() });
+            self.parked_cars.push(ParkedCar { guid: car, model: world::model_of(m, car).unwrap_or(0), since: Instant::now() });
             dlog!(Info, "partner", "they left car copy {car}: retaining it in the world instead of deleting it");
         }
         self.car = Slot::Empty;
